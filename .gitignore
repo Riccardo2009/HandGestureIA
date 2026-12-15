@@ -361,3 +361,9 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Dati e modelli pesanti (vanno su Google Drive, non su GitHub)
+Data/
+Models/*.onnx
+*.csv
+*.jsonl
