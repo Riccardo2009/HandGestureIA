@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Text;
 using System.Text.Json;
 using HandGestureIA.Core;
@@ -6,11 +7,9 @@ using HandGestureIA.Core;
 namespace HandGestureIA.Data;
 
 /// <summary>
-/// Salva i campioni su disco in due file:
-///  - features.csv   : una riga per campione = finestra già ricampionata a N frame (quella che vede il modello).
-///                     Colonne: label, session, duration_ms, f0..f3959. È il file da caricare su Colab.
-///  - sequences.jsonl: la sequenza ORIGINALE (pre-resampling) con timestamp, per poter cambiare N o il
-///                     resampling in futuro senza ri-registrare tutto.
+/// Salva i campioni su disco in due file separati per ciascun PC (evita conflitti su Google Drive):
+///  - features_NOMEPC.csv   : finestra già ricampionata a N frame.
+///  - sequences_NOMEPC.jsonl: sequenza ORIGINALE (pre-resampling) con timestamp.
 /// </summary>
 public sealed class DatasetRecorder
 {
@@ -25,8 +24,9 @@ public sealed class DatasetRecorder
     {
         Directory = directory;
         System.IO.Directory.CreateDirectory(directory);
-        _csv = Path.Combine(directory, "features.csv");
-        _jsonl = Path.Combine(directory, "sequences.jsonl");
+        var host = Clean(Environment.MachineName);
+        _csv = Path.Combine(directory, $"features_{host}.csv");
+        _jsonl = Path.Combine(directory, $"sequences_{host}.jsonl");
     }
 
     public void Save(string label, string session, float[] window, IReadOnlyList<TimedFrame> rawSequence)
@@ -57,7 +57,7 @@ public sealed class DatasetRecorder
         File.AppendAllText(_jsonl, JsonSerializer.Serialize(obj) + "\n", Utf8NoBom);
     }
 
-    /// <summary>Elimina l'ultimo campione registrato (sbaglio di segno / mano non visibile).</summary>
+    /// <summary>Elimina l'ultimo campione registrato su questo PC.</summary>
     public bool UndoLast()
     {
         bool done = false;
@@ -74,19 +74,24 @@ public sealed class DatasetRecorder
         return done;
     }
 
+    /// <summary>Conta i campioni totali unendo tutti i file features*.csv nella cartella (tuoi + del compagno).</summary>
     public Dictionary<string, int> CountByLabel()
     {
         var counts = new Dictionary<string, int>();
-        if (!File.Exists(_csv)) return counts;
-        foreach (var line in File.ReadLines(_csv).Skip(1))
+        if (!System.IO.Directory.Exists(Directory)) return counts;
+
+        foreach (var file in System.IO.Directory.GetFiles(Directory, "features*.csv"))
         {
-            int comma = line.IndexOf(',');
-            if (comma <= 0) continue;
-            var label = line[..comma];
-            counts[label] = counts.GetValueOrDefault(label) + 1;
+            foreach (var line in File.ReadLines(file).Skip(1))
+            {
+                int comma = line.IndexOf(',');
+                if (comma <= 0) continue;
+                var label = line[..comma];
+                counts[label] = counts.GetValueOrDefault(label) + 1;
+            }
         }
         return counts;
     }
 
-    private static string Clean(string s) => s.Trim().Replace(',', ' ').Replace('\n', ' ').Replace('\r', ' ');
+    private static string Clean(string s) => s.Trim().Replace(',', '_').Replace(' ', '_').Replace('\n', '_').Replace('\r', '_');
 }

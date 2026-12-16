@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -46,6 +47,20 @@ public partial class MainWindow : Window
 
     // ───────────────────────── avvio / chiusura ─────────────────────────
 
+    private static string GetSharedDriveFolder(string subFolder)
+    {
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                var candidate = Path.Combine(drive.Name, "Il mio Drive", "HandGestureIA_Data", subFolder);
+                if (Directory.Exists(candidate)) return candidate;
+            }
+            catch { /* ignora unità non pronte */ }
+        }
+        return "";
+    }
+
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         try
@@ -60,9 +75,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-        _recorder = new DatasetRecorder(Path.Combine(docs, "HandGestureIA", "Data"));
-        SessionBox.Text = DateTime.Now.ToString("yyyyMMdd_HHmm");
+        var sharedDataDir = GetSharedDriveFolder("Dataset");
+        var dataDir = !string.IsNullOrEmpty(sharedDataDir)
+            ? sharedDataDir
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "HandGestureIA", "Data");
+
+        _recorder = new DatasetRecorder(dataDir);
+        SessionBox.Text = $"{Environment.MachineName}_{DateTime.Now:yyyyMMdd_HHmm}";
 
         LoadClassifier();
         if (!_speech.HasItalianVoice)
@@ -91,8 +110,15 @@ public partial class MainWindow : Window
         {
             _classifier?.Dispose();
             _classifier = null;
-            var model = Path.Combine(_modelsDir, "sign_model.onnx");
-            var labels = Path.Combine(_modelsDir, "labels.json");
+
+            var sharedModelsDir = GetSharedDriveFolder("Models");
+            var activeModelsDir = !string.IsNullOrEmpty(sharedModelsDir)
+                                  && File.Exists(Path.Combine(sharedModelsDir, "sign_model.onnx"))
+                ? sharedModelsDir
+                : _modelsDir;
+
+            var model = Path.Combine(activeModelsDir, "sign_model.onnx");
+            var labels = Path.Combine(activeModelsDir, "labels.json");
             if (File.Exists(model) && File.Exists(labels))
             {
                 _classifier = new SignClassifier(model, labels);
@@ -250,7 +276,6 @@ public partial class MainWindow : Window
         var p = _classifier!.Predict(window);
         var top = string.Join("  ", p.Top.Select(t => $"{t.Label} {t.Probability:P0}"));
         LastPredText.Text = "Top 3: " + top;
-
         if (p.Probability < Constants.MinConfidence)
         {
             SetStatus($"Segno non riconosciuto con sicurezza ({p.Probability:P0}). Riprova.");
@@ -260,9 +285,7 @@ public partial class MainWindow : Window
         SentenceText.Text = _sentence.ToString();
         SetStatus($"Riconosciuto: {p.Label} ({p.Probability:P0})");
     }
-
     // ───────────────────────── azioni ─────────────────────────
-
     private void UndoLast()
     {
         if (RecordingDataset)
@@ -276,13 +299,11 @@ public partial class MainWindow : Window
             SentenceText.Text = _sentence.ToString();
         }
     }
-
     private void ClearAll()
     {
         _sentence.Clear();
         SentenceText.Text = "";
     }
-
     private void Speak()
     {
         var text = _sentence.ToSpeechText();
@@ -290,22 +311,19 @@ public partial class MainWindow : Window
         _speech.SpeakAsync(text);
         SetStatus("Lettura: " + text);
     }
-
     private void RefreshCounts()
     {
         var c = _recorder!.CountByLabel();
         CountsText.Text = c.Count == 0
-            ? "Nessun campione nel dataset."
-            : "Campioni: " + string.Join(", ", c.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")) +
-              $"\nCartella: {_recorder.Directory}";
+        ? "Nessun campione nel dataset."
+        : "Campioni: " + string.Join(", ", c.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value}")) +
+        $"\nCartella: {_recorder.Directory}";
     }
-
     private void RecordMode_Changed(object sender, RoutedEventArgs e)
     {
         RecordPanel.Visibility = RecordingDataset ? Visibility.Visible : Visibility.Collapsed;
         if (RecordingDataset && _recorder != null) RefreshCounts();
     }
-
     private void SetStatus(string s) => StatusText.Text = s;
     private void Speak_Click(object sender, RoutedEventArgs e) => Speak();
     private void Undo_Click(object sender, RoutedEventArgs e) => UndoLast();
